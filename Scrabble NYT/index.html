@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NYT Crossplay Local Solver</title>
+    <style>
+        body { 
+            font-family: "Franklin Gothic Medium", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+            display: flex; flex-direction: column; align-items: center; 
+            background-color: #f7f9fb; padding-top: 30px; margin: 0; color: #333;
+        }
+        
+        /* The Board container */
+        #board { 
+            display: grid; grid-template-columns: repeat(15, 42px); gap: 4px; 
+            margin-bottom: 25px; background-color: #ffffff; padding: 10px; 
+            border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+            border: 1px solid #e1e4e8;
+        }
+        
+        /* Input Cell Styling */
+        .cell { 
+            width: 42px; height: 42px; text-align: center; font-size: 22px; 
+            border: none; border-radius: 6px;
+            font-weight: bold; outline: none; transition: all 0.15s ease;
+            cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.05);
+        }
+        .cell:focus { 
+            box-shadow: inset 0 0 0 3px #333; 
+            transform: scale(1.05); z-index: 10;
+        }
+        
+        /* NYT Pastel Multiplier Colors */
+        .tw { background-color: #e5cced; color: #9c5ab0; } /* Triple Word - Pastel Purple */
+        .dw { background-color: #c9d5ea; color: #5a7bb0; } /* Double Word - Pastel Blue */
+        .tl { background-color: #d6e2c3; color: #7a9c4b; } /* Triple Letter - Pastel Green */
+        .dl { background-color: #e8dfc8; color: #a38c52; } /* Double Letter - Tan */
+        .normal { background-color: #f2f2f2; color: #ccc; }
+        
+        /* Placed Tile Styling */
+        .filled { 
+            background-color: #4371b8 !important; /* Semi-dark Blue */
+            color: #ffffff !important; 
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2) !important;
+        }
+
+        /* Controls & UI */
+        .controls { margin-bottom: 20px; text-align: center; display: flex; gap: 10px; }
+        input[type="text"]#rack { 
+            padding: 12px 16px; font-size: 18px; border: 2px solid #ddd; 
+            border-radius: 8px; outline: none; transition: border 0.2s;
+            font-weight: bold; width: 180px; letter-spacing: 2px;
+        }
+        input[type="text"]#rack:focus { border-color: #4371b8; }
+        
+        button { 
+            padding: 12px 24px; font-size: 16px; background-color: #1a1a1a; 
+            color: #fff; border: none; border-radius: 8px; cursor: pointer; 
+            font-weight: bold; transition: background-color 0.2s;
+        }
+        button:hover { background-color: #4371b8; }
+        
+        #results { 
+            width: 100%; max-width: 650px; background: #fff; padding: 25px; 
+            border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); 
+            border: 1px solid #e1e4e8;
+        }
+        .move-item { 
+            border-bottom: 1px solid #eee; padding: 15px 0; 
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .move-item:last-child { border-bottom: none; padding-bottom: 0; }
+        .score-badge { 
+            background: #1a1a1a; color: #fff; padding: 6px 14px; 
+            border-radius: 20px; font-weight: bold; font-size: 16px;
+        }
+        .word-title { font-size: 18px; color: #111; }
+        .meta-text { color: #888; font-size: 13px; margin-top: 4px; }
+
+        /* Hover effect for the move items */
+        .move-item { 
+            border-bottom: 1px solid #eee; padding: 15px 10px; 
+            display: flex; justify-content: space-between; align-items: center;
+            cursor: pointer; transition: background-color 0.2s; border-radius: 6px;
+        }
+        .move-item:hover { background-color: #f0f4f8; }
+
+        /* Bright yellow pop for previewed tiles */
+        .preview-tile {
+            background-color: #ffd700 !important; 
+            color: #000 !important;
+            transform: scale(1.1);
+            box-shadow: 0 4px 12px rgba(255, 215, 0, 0.6) !important;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <h2 style="margin-top:0;">NYT Crossplay Solver</h2>
+    
+    <div id="board"></div>
+
+    <div class="controls">
+        <input type="text" id="rack" placeholder="RACK (e.g. ABEFHIL)" maxlength="7">
+        <button onclick="calculateMoves()">Find Top Moves</button>
+        <button onclick="saveGame()" style="background-color: #7a9c4b;">Save Board</button>
+        <button onclick="loadGame()" style="background-color: #a38c52;">Load Board</button>
+    </div>
+
+    <div id="results">
+        <h3 style="margin-top:0; border-bottom: 2px solid #eee; padding-bottom: 10px;">Top Calculated Moves</h3>
+        <div id="moves-list" style="color:#666; font-style:italic;">Awaiting board state...</div>
+    </div>
+
+    <script>
+        const boardDiv = document.getElementById('board');
+        const boardState = []; 
+
+        const TW = ["0,3", "0,11", "3,0", "3,14", "11,0", "11,14", "14,3", "14,11"];
+        const DW = ["1,1", "1,13", "3,7", "7,3", "7,11", "11,7", "13,1", "13,13", "7,7"]; // Added 7,7 center
+        const TL = ["0,0", "0,14", "1,6", "1,8", "4,5", "4,9", "5,4", "5,10", "6,1", "6,13", "8,1", "8,13", "9,4", "9,10", "10,5", "10,9", "13,6", "13,8", "14,0", "14,14"];
+        const DL = ["0,7", "2,4", "2,10", "3,3", "3,11", "4,2", "4,12", "5,7", "7,0", "7,5", "7,9", "7,14", "9,7", "10,2", "10,12", "11,3", "11,11", "12,4", "12,10", "14,7"];
+
+        // Build HTML Grid
+        for (let r = 0; r < 15; r++) {
+            boardState[r] = [];
+            for (let c = 0; c < 15; c++) {
+                let cell = document.createElement('input');
+                cell.type = 'text';
+                cell.maxLength = 1;
+                cell.dataset.r = r;
+                cell.dataset.c = c;
+                boardState[r][c] = { letter: "", mult: "normal" };
+
+                let coord = r + "," + c;
+                if (TW.includes(coord)) { cell.className = 'cell tw'; cell.placeholder="3W"; boardState[r][c].mult = "TW"; }
+                else if (DW.includes(coord)) { cell.className = 'cell dw'; cell.placeholder=(coord==="7,7"?"★":"2W"); boardState[r][c].mult = "DW"; }
+                else if (TL.includes(coord)) { cell.className = 'cell tl'; cell.placeholder="3L"; boardState[r][c].mult = "TL"; }
+                else if (DL.includes(coord)) { cell.className = 'cell dl'; cell.placeholder="2L"; boardState[r][c].mult = "DL"; }
+                else { cell.className = 'cell normal'; }
+
+                // --- NEW FEATURE: Fill Color Toggle ---
+                cell.addEventListener('input', (e) => {
+                    let val = e.target.value;
+                    boardState[r][c].letter = val;
+                    if (val !== "") {
+                        cell.classList.add('filled');
+                    } else {
+                        cell.classList.remove('filled');
+                    }
+                });
+
+                // --- NEW FEATURE: Arrow Key Navigation ---
+                cell.addEventListener('keydown', (e) => {
+                    let nextCell = null;
+                    if (e.key === 'ArrowUp' && r > 0) nextCell = document.querySelector(`input[data-r="${r-1}"][data-c="${c}"]`);
+                    if (e.key === 'ArrowDown' && r < 14) nextCell = document.querySelector(`input[data-r="${r+1}"][data-c="${c}"]`);
+                    if (e.key === 'ArrowLeft' && c > 0) nextCell = document.querySelector(`input[data-r="${r}"][data-c="${c-1}"]`);
+                    if (e.key === 'ArrowRight' && c < 14) nextCell = document.querySelector(`input[data-r="${r}"][data-c="${c+1}"]`);
+                    
+                    if (nextCell) {
+                        e.preventDefault(); // Prevents the cursor from just moving inside the text box
+                        nextCell.focus();
+                    }
+                });
+
+                boardDiv.appendChild(cell);
+            }
+        }
+        let currentPreview = [];
+
+        function clearPreview() {
+            currentPreview.forEach(cell => {
+                cell.classList.remove('preview-tile');
+                // If it was an empty square, erase the preview letter
+                if (!cell.classList.contains('filled')) {
+                    cell.value = "";
+                }
+            });
+            currentPreview = [];
+        }
+
+        function highlightMove(word, startR, startC, dir) {
+            clearPreview(); // Remove old preview
+
+            for (let i = 0; i < word.length; i++) {
+                let r = dir === "Vertical" ? startR + i : startR;
+                let c = dir === "Vertical" ? startC : startC + i;
+                
+                let cell = document.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+                if (cell) {
+                    currentPreview.push(cell);
+                    cell.classList.add('preview-tile');
+                    
+                    // Drop the letter onto the board visually if it's empty
+                    if (!cell.classList.contains('filled')) {
+                        cell.value = word[i];
+                    }
+                }
+            }
+        }
+        
+        // Clear preview if the user starts typing on the board again
+        boardDiv.addEventListener('input', clearPreview);
+        boardDiv.addEventListener('click', clearPreview);
+
+        async function calculateMoves() {
+            const rack = document.getElementById('rack').value;
+            const movesList = document.getElementById('moves-list');
+            movesList.innerHTML = "<i>Traversing Trie Constraints...</i>";
+
+            try {
+                const response = await fetch('/solve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ board: boardState, rack: rack })
+                });
+                
+                const data = await response.json();
+                
+                movesList.innerHTML = "";
+                if (data.length === 0) {
+                    movesList.innerHTML = "No valid moves found.";
+                    return;
+                }
+
+                data.forEach((move, index) => {
+                    movesList.innerHTML += `
+                        <div class="move-item" onclick="highlightMove('${move.word}', ${move.row}, ${move.col}, '${move.dir}')">
+                            <div>
+                                <strong class="word-title">#${index + 1}: ${move.word}</strong> <br>
+                                <div class="meta-text">Starts at: Row ${move.row}, Col ${move.col} (${move.dir})</div>
+                            </div>
+                            <div class="score-badge">${move.score} pts</div>
+                        </div>
+                    `;
+                });
+            } catch (error) {
+                movesList.innerHTML = "<span style='color:red;'>Error: Is Python running?</span>";
+                console.error(error);
+            }
+        }
+        
+        async function saveGame() {
+    // 1. Ask the user for a name
+    const saveName = prompt("Enter a name for this save:", "Game1");
+    if (!saveName) return; // Stop if they hit Cancel
+
+    try {
+        const response = await fetch('/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            // 2. Send the name along with the board
+            body: JSON.stringify({ board: boardState, save_name: saveName })
+        });
+        const result = await response.json();
+        alert(result.status || "Game saved!");
+    } catch (error) {
+        console.error(error);
+        alert("Error saving game.");
+    }
+}
+
+async function loadGame() {
+    // 1. Ask the user what file they want to load
+    const saveName = prompt("Enter the name of the save to load:", "Game1");
+    if (!saveName) return; // Stop if they hit Cancel
+
+    try {
+        // 2. Ask Python for that specific file
+        const response = await fetch(`/load?save_name=${encodeURIComponent(saveName)}`);
+        if (!response.ok) {
+            alert(`No saved game found named "${saveName}"!`);
+            return;
+        }
+
+        const data = await response.json();
+        const loadedBoard = data.board;
+
+        // Update both our internal array and the visual HTML grid
+        for (let r = 0; r < 15; r++) {
+            for (let c = 0; c < 15; c++) {
+                boardState[r][c] = loadedBoard[r][c];
+                let cell = document.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+
+                cell.value = boardState[r][c].letter;
+                if (boardState[r][c].letter !== "") {
+                    cell.classList.add('filled');
+                } else {
+                    cell.classList.remove('filled');
+                }
+            }
+        }
+        document.getElementById('moves-list').innerHTML = `<i>Board "${saveName}" loaded. Ready to calculate!</i>`;
+    } catch (error) {
+        console.error(error);
+        alert("Error loading game.");
+    }
+}
+
+    </script>
+</body>
+</html>
